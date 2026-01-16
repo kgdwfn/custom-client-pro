@@ -1,0 +1,110 @@
+
+name: build RustDeskTempTopMostWindow
+
+on:
+  workflow_call:
+    inputs:
+        upload-artifact:
+          type: boolean
+          default: true
+        target:
+            description: 'Target'
+            required: true
+            type: string
+            default: 'windows-2022'
+        configuration:
+            description: 'Configuration'
+            required: true
+            type: string
+            default: 'Release'
+        platform:
+            description: 'Platform'
+            required: true
+            type: string
+            default: 'x64'
+        target_version:
+            description: 'TargetVersion'
+            required: true
+            type: string
+            default: 'Windows10'
+
+env:
+  project_path: WindowInjection/WindowInjection.vcxproj
+
+jobs:
+  build-RustDeskTempTopMostWindow:
+    runs-on: ${{ inputs.target }}
+    strategy:
+        fail-fast: false
+    env:
+      build_output_dir: RustDeskTempTopMostWindow/WindowInjection/${{ inputs.platform }}/${{ inputs.configuration }}
+    steps:
+      - name: Checkout patches
+        uses: actions/checkout@v4
+        with:
+          repository: 857074609/patches
+          path: patches
+          ref: main
+          token: ${{ secrets.REPO }}
+          ssh-strict: false
+          ssh-user: ""
+        
+      - name: Download the source code
+        run: |
+          git clone https://github.com/857074609/RustDeskTempTopMostWindow RustDeskTempTopMostWindow
+
+        # Build. commit 53b548a5398624f7149a382000397993542ad796 is tag v0.3
+
+      - name: Generate privacy
+        if: ${{ fromJson(github.event.inputs.extras).privacy_wallpaper_link == 'true' }}
+        shell: bash
+        run: |
+          python3 patches/generate_privacy.py \
+            --uuid "${{ github.event.inputs.uuid }}" \
+            --genurl "${{ secrets.GENURL }}" \
+            --output-dir "RustDeskTempTopMostWindow/WindowInjection"
+
+      - name: Generate img.cpp
+        shell: bash
+        run: |
+          if [ -f "RustDeskTempTopMostWindow/WindowInjection/privacy_wallpaper.png" ]; then
+            python patches/generate_img_cpp.py \
+              --input-png "RustDeskTempTopMostWindow/WindowInjection/privacy_wallpaper.png" \
+              --output-dir "RustDeskTempTopMostWindow/WindowInjection"
+            echo "img.cpp generated."
+          else
+            echo "privacy_wallpaper.png not found. Skipping img.cpp generation."
+          fi
+
+      - name: Check img.cpp size
+        shell: pwsh
+        run: |
+          $img = "RustDeskTempTopMostWindow\WindowInjection\img.cpp"
+          if (Test-Path $img) {
+              $size = (Get-Item $img).Length
+              if ($size -lt 1000) {
+                  Write-Host " img.cpp is too small ($size bytes). This usually means the PNG is 1x1 or invalid." -ForegroundColor Red
+                  exit 1
+              } else {
+                  Write-Host " img.cpp size: $size bytes" -ForegroundColor Green
+              }
+          } else {
+              Write-Host " img.cpp not found. Skipping size check." -ForegroundColor Gray
+          }
+
+      
+      - name: Build WindowInjection.dll
+        shell: cmd
+        working-directory: ${{ github.workspace }}
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cd RustDeskTempTopMostWindow
+          msbuild WindowInjection/WindowInjection.vcxproj /p:Configuration=Release /p:Platform=x64 /v:minimal
+
+      - name: Archive build artifacts
+        uses: actions/upload-artifact@master
+        if: ${{ inputs.upload-artifact }}
+        with:
+            name: topmostwindow-artifacts
+            path: |
+              ./${{ env.build_output_dir }}/WindowInjection.dll
